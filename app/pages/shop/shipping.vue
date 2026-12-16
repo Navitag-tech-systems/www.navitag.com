@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import type { HitpayMethod, HitpayProviderId } from '~/composables/useHitpayCheckout'
 import { getDialCodeForCountry } from '~/utils/countryData'
 import { MEDUSA_PRODUCTS_PUBLISHABLE_KEY } from '~/variables'
 
@@ -378,15 +379,28 @@ async function onContinue() {
   }
 }
 
-// ─── PH e-wallet (Xendit GCash / Maya) ───────────────────────────────
-// PHP carts pay straight from this page, as on /plan-checkout: tap a wallet
-// → save shipping → redirect to the wallet. /checkout/xendit/success then
+// ─── PH payment (HitPay: Card / QR Ph) ──────────────────
+// PHP carts pay straight from this page, as on /plan-checkout: tap a method
+// → save shipping → redirect to HitPay. /checkout/hitpay/return then
 // completes the cart and routes to /shop/order-complete.
 const { auth } = useFirebase()
 const isPhp = computed(() => (currency.value || '').toLowerCase() === 'php')
-const walletLoading = ref<'' | 'gcash' | 'maya'>('')
+const walletLoading = ref<'' | HitpayProviderId>('')
+const hitpayMethods = ref<HitpayMethod[]>([])
+watch(
+  () => (isPhp.value ? cart.value?.region_id : null),
+  async (regionId) => {
+    if (!regionId) return
+    try {
+      hitpayMethods.value = await useHitpayCheckout({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
+        .availableMethods(regionId)
+    }
+    catch { hitpayMethods.value = [] }
+  },
+  { immediate: true },
+)
 
-async function payWithWallet(method: 'gcash' | 'maya') {
+async function payWithWallet(method: HitpayProviderId) {
   if (!canContinue.value || submitting.value) return
   submitting.value = true
   walletLoading.value = method
@@ -396,7 +410,7 @@ async function payWithWallet(method: 'gcash' | 'maya') {
     const email = auth.currentUser?.email
     if (!email) {
       // No account email to send the receipt to — fall back to the checkout
-      // page, which collects one and offers the same wallets.
+      // page, which collects one and offers the same methods.
       await navigateTo(`/shop/checkout/${cartStore.cartId}`)
       return
     }
@@ -413,13 +427,9 @@ async function payWithWallet(method: 'gcash' | 'maya') {
       num_items: itemCount.value,
       audience: 'b2c',
     })
-    const { startPayment } = useXenditCheckout({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
-    // Redirects to GCash / Maya; control does not return to this page.
-    await startPayment({
-      cartId: cartStore.cartId!,
-      provider: method === 'gcash' ? 'pp_xendit_gcash' : 'pp_xendit_maya',
-      flow: 'shop',
-    })
+    const { startPayment } = useHitpayCheckout({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
+    // Redirects to HitPay; control does not return to this page.
+    await startPayment({ cartId: cartStore.cartId!, provider: method, flow: 'shop' })
   }
   catch (e: any) {
     submitError.value = e?.data?.message || e?.message || 'Could not start payment. Please try again.'
@@ -809,37 +819,20 @@ useSeoMeta({
 
         <p v-if="submitError" class="text-[12.5px] text-red-600">{{ submitError }}</p>
 
-        <!-- PH: e-wallet buttons replace the card button -->
+        <!-- PH: HitPay method buttons replace the card button -->
         <div v-if="isPhp">
           <p class="text-[12px] uppercase tracking-[0.18em] font-semibold text-gray-700 mb-3">
             Pay with
           </p>
-          <div class="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              :disabled="!canContinue || submitting"
-              aria-label="Pay with GCash"
-              class="flex items-center justify-center h-14 rounded-xl border-2 bg-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-              :class="walletLoading === 'gcash' ? 'border-navitag-blue ring-2 ring-navitag-blue/15' : 'border-gray-200 hover:border-gray-300'"
-              @click="payWithWallet('gcash')"
-            >
-              <i v-if="walletLoading === 'gcash'" class="fas fa-spinner fa-spin text-navitag-blue"></i>
-              <img v-else src="/payments/gcash.svg" alt="GCash" class="max-h-6 max-w-full object-contain">
-            </button>
-            <button
-              type="button"
-              :disabled="!canContinue || submitting"
-              aria-label="Pay with Maya"
-              class="flex items-center justify-center h-14 rounded-xl border-2 bg-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-              :class="walletLoading === 'maya' ? 'border-navitag-blue ring-2 ring-navitag-blue/15' : 'border-gray-200 hover:border-gray-300'"
-              @click="payWithWallet('maya')"
-            >
-              <i v-if="walletLoading === 'maya'" class="fas fa-spinner fa-spin text-navitag-blue"></i>
-              <img v-else src="/payments/maya.svg" alt="Maya" class="max-h-5 max-w-full object-contain">
-            </button>
-          </div>
+          <HitpayMethodPicker
+            :methods="hitpayMethods"
+            :loading-id="walletLoading"
+            :disabled="!canContinue || submitting"
+            height="h-14"
+            @select="payWithWallet"
+          />
           <p v-if="walletLoading" class="mt-3 text-center text-[12.5px] text-navitag-blue">
-            Redirecting to your e-wallet…
+            Redirecting to secure payment…
           </p>
         </div>
 

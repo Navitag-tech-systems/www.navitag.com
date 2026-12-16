@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { HitpayMethod, HitpayProviderId } from '~/composables/useHitpayCheckout'
 
 const basic = useBasicStore()
 const countries = basic.countryList
@@ -54,14 +55,15 @@ const paymentLoading = ref(false)
 const paymentError = ref('')
 const paying = ref(false)
 
-// e-wallet (Xendit GCash / Maya) state — used for PHP carts alongside PayPal card
-const xenditLoading = ref(false)
-const xenditError = ref('')
+// HitPay (Card / QR Ph) state — PHP carts, alongside the PayPal card form
+const hitpayLoading = ref(false)
+const hitpayError = ref('')
+const hitpayMethods = ref<HitpayMethod[]>([])
 const isPhp = computed(() => (cart.value?.currency_code || '').toLowerCase() === 'php')
 
-// PHP carts choose between GCash / Maya / Card. GCash + Maya redirect on click;
-// only 'card' reveals the billing + card form below.
-const payMethod = ref<'' | 'gcash' | 'maya' | 'card'>('')
+// PHP carts choose a HitPay method (redirects on click) or 'paypal', which
+// reveals the PayPal billing + card form below.
+const payMethod = ref<'' | 'paypal' | HitpayProviderId>('')
 
 // Finalizing covers the window between 3DS close → onApprove fires →
 // Medusa /complete returns → navigation. Without this overlay the
@@ -129,6 +131,12 @@ onMounted(async () => {
     if (basic.country) billing.countryCode = basic.country.toUpperCase()
   }).catch(() => {})
   await fetchCart()
+  if (isPhp.value) {
+    try {
+      hitpayMethods.value = await useHitpayCheckout().availableMethods(cart.value?.region_id)
+    }
+    catch { hitpayMethods.value = [] }
+  }
 
   // Non-PHP carts pay by card only — auto-mount the secure card form once the
   // cart (and thus the card container DOM) is rendered. PHP carts mount it
@@ -188,18 +196,18 @@ const imei = computed(() => lineItem.value?.metadata?.imei || '—')
 // Each item's device name is its metadata.ref1, carried by top-up/[imei].vue.
 // Absent on carts built before that change, in which case only the IMEI shows.
 
-// Payment-method picker (PHP). Card mounts the PayPal form; wallets redirect.
-function selectMethod(method: 'gcash' | 'maya' | 'card') {
+// Payment-method picker (PHP). PayPal mounts its card form; HitPay methods redirect.
+function selectMethod(method: 'paypal' | HitpayProviderId) {
   payMethod.value = method
-  if (method === 'card') {
+  if (method === 'paypal') {
     ensureCardForm()
     return
   }
-  // Switching to a wallet removes the card form from the DOM (tearing down the
-  // PayPal iframes). Reset card state so re-selecting Card remounts cleanly.
+  // Switching to HitPay removes the PayPal form from the DOM (tearing down its
+  // iframes). Reset card state so re-selecting PayPal remounts cleanly.
   paymentReady.value = false
   cardFields = null
-  payWithXendit(method === 'gcash' ? 'pp_xendit_gcash' : 'pp_xendit_maya')
+  payWithHitpay(method)
 }
 
 // Mount the PayPal card form on demand — idempotent (skips if already
@@ -209,14 +217,14 @@ function ensureCardForm() {
   initPayment()
 }
 
-// --- Xendit e-wallet (GCash / Maya) — PHP carts only ---
-async function payWithXendit(provider: 'pp_xendit_gcash' | 'pp_xendit_maya') {
+// --- HitPay (Card / QR Ph) — PHP carts only ---
+async function payWithHitpay(provider: HitpayProviderId) {
   if (!email.value) {
-    xenditError.value = 'Please enter your email address first.'
+    hitpayError.value = 'Please enter your email address first.'
     return
   }
-  xenditLoading.value = true
-  xenditError.value = ''
+  hitpayLoading.value = true
+  hitpayError.value = ''
   try {
     const firebaseUid = auth.currentUser?.uid
     // Persist email (+ firebase_uid) WITHOUT clobbering existing cart metadata
@@ -231,13 +239,13 @@ async function payWithXendit(provider: 'pp_xendit_gcash' | 'pp_xendit_maya') {
         },
       },
     })
-    const { startPayment } = useXenditCheckout()
-    // Redirects to GCash / Maya; control does not return to this page.
+    const { startPayment } = useHitpayCheckout()
+    // Redirects to the HitPay checkout page; control does not return here.
     await startPayment({ cartId: cartId.value, provider, flow: 'topup' })
   }
   catch (e: any) {
-    xenditError.value = e?.data?.message || e?.message || 'Could not start payment. Please try again.'
-    xenditLoading.value = false
+    hitpayError.value = e?.data?.message || e?.message || 'Could not start payment. Please try again.'
+    hitpayLoading.value = false
   }
 }
 
@@ -721,7 +729,7 @@ async function dismissFailure() {
                 type="email"
                 autocomplete="email"
                 placeholder="you@example.com"
-                :disabled="xenditLoading"
+                :disabled="hitpayLoading"
                 class="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-navitag-blue/30 focus:border-navitag-blue transition disabled:bg-gray-50 disabled:text-gray-500"
               >
               <p class="text-xs text-gray-400 mt-2">Your payment confirmation will be sent here.</p>
@@ -733,52 +741,40 @@ async function dismissFailure() {
               <h2 class="font-bold text-gray-950 text-sm uppercase tracking-wider">Payment Methods</h2>
             </div>
             <div class="px-6 py-5">
-              <div class="grid grid-cols-3 gap-3">
+              <HitpayMethodPicker
+                :methods="hitpayMethods"
+                :selected="payMethod"
+                :loading-id="hitpayLoading ? payMethod : ''"
+                :disabled="!email || hitpayLoading"
+                @select="selectMethod"
+              >
                 <button
                   type="button"
-                  :disabled="!email || xenditLoading"
-                  aria-label="Pay with GCash"
-                  class="flex items-center justify-center h-16 rounded-xl border-2 bg-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-                  :class="payMethod === 'gcash' ? 'border-navitag-blue ring-2 ring-navitag-blue/15' : 'border-gray-200 hover:border-gray-300'"
-                  @click="selectMethod('gcash')"
+                  :disabled="!email || hitpayLoading"
+                  aria-label="Pay by card with PayPal"
+                  class="flex flex-col items-center justify-center gap-1 h-16 rounded-xl border-2 bg-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+                  :class="payMethod === 'paypal' ? 'border-navitag-blue ring-2 ring-navitag-blue/15' : 'border-gray-200 hover:border-gray-300'"
+                  @click="selectMethod('paypal')"
                 >
-                  <img src="/payments/gcash.svg" alt="GCash" class="max-h-6 max-w-full object-contain">
+                  <i class="fab fa-paypal text-xl text-gray-700"></i>
+                  <span class="text-[11px] font-semibold text-gray-700 leading-none">PayPal</span>
                 </button>
-                <button
-                  type="button"
-                  :disabled="!email || xenditLoading"
-                  aria-label="Pay with Maya"
-                  class="flex items-center justify-center h-16 rounded-xl border-2 bg-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-                  :class="payMethod === 'maya' ? 'border-navitag-blue ring-2 ring-navitag-blue/15' : 'border-gray-200 hover:border-gray-300'"
-                  @click="selectMethod('maya')"
-                >
-                  <img src="/payments/maya.svg" alt="Maya" class="max-h-5 max-w-full object-contain">
-                </button>
-                <button
-                  type="button"
-                  :disabled="!email || xenditLoading"
-                  aria-label="Pay with credit or debit card"
-                  class="flex items-center justify-center h-16 rounded-xl border-2 bg-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-                  :class="payMethod === 'card' ? 'border-navitag-blue ring-2 ring-navitag-blue/15' : 'border-gray-200 hover:border-gray-300'"
-                  @click="selectMethod('card')"
-                >
-                  <i class="fas fa-credit-card text-2xl text-gray-700"></i>
-                </button>
+              </HitpayMethodPicker>
               </div>
             </div>
           </div>
 
-          <div v-if="xenditError" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
-            <i class="fas fa-times-circle mr-2"></i>{{ xenditError }}
+          <div v-if="hitpayError" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
+            <i class="fas fa-times-circle mr-2"></i>{{ hitpayError }}
           </div>
-          <div v-if="xenditLoading" class="mb-4 p-4 bg-blue-50 border border-blue-100 rounded-xl text-navitag-blue text-sm text-center">
-            <i class="fas fa-spinner fa-spin mr-2"></i>Redirecting to your e-wallet…
+          <div v-if="hitpayLoading" class="mb-4 p-4 bg-blue-50 border border-blue-100 rounded-xl text-navitag-blue text-sm text-center">
+            <i class="fas fa-spinner fa-spin mr-2"></i>Redirecting to secure payment…
           </div>
         </template>
 
         <!-- Credit / Debit Card — one card: logos + billing + card fields + Pay Now.
              Non-PHP shows it always; PHP shows it once the "Card" method is picked. -->
-        <div v-if="!isPhp || payMethod === 'card'" class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden mb-6">
+        <div v-if="!isPhp || payMethod === 'paypal'" class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden mb-6">
           <div class="px-6 py-4 bg-gray-50 border-b border-gray-100">
             <h2 class="font-bold text-gray-950 text-sm uppercase tracking-wider">Credit / Debit Card</h2>
           </div>

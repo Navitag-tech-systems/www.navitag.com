@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { MEDUSA_PRODUCTS_PUBLISHABLE_KEY } from '~/variables'
+import type { HitpayMethod, HitpayProviderId } from '~/composables/useHitpayCheckout'
 
 definePageMeta({
   layout: false,
@@ -38,11 +39,13 @@ const paying = ref(false)
 let cardFields: any = null
 const cardValid = ref(false)
 
-// e-wallet (Xendit GCash / Maya) state. PH customers (PHP carts) pay by
-// wallet redirect; every other region keeps PayPal cards.
-const xenditLoading = ref(false)
-const xenditError = ref('')
-const payMethod = ref<'' | 'gcash' | 'maya'>('')
+// HitPay state. PH customers (PHP carts) pay by HitPay redirect (Card /
+// QR Ph); every other region keeps PayPal cards.
+const hitpayLoading = ref(false)
+const hitpayError = ref('')
+const hitpayMethods = ref<HitpayMethod[]>([])
+const hitpayMethodsLoaded = ref(false)
+const payMethod = ref<'' | HitpayProviderId>('')
 
 // Address review cards default to collapsed — the customer just left
 // the shipping page, so the values are fresh in their head.
@@ -122,8 +125,16 @@ async function fetchCart() {
     // Auto-mount the PayPal hosted card fields as soon as the cart is
     // hydrated. The customer landed here from /shop/shipping so we already
     // have a billing address + email — no extra confirmation click needed.
-    // PHP carts pay by e-wallet instead (picked on tap, no pre-init).
+    // PHP carts pay through HitPay instead (picked on tap, no pre-init).
     if (!isPhp.value) initPayment()
+    else {
+      try {
+        hitpayMethods.value = await useHitpayCheckout({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
+          .availableMethods(res.cart?.region_id)
+      }
+      catch { hitpayMethods.value = [] }
+      hitpayMethodsLoaded.value = true
+    }
   }
   catch (e: any) {
     error.value = e?.data?.message || e?.message || 'Failed to load cart.'
@@ -197,16 +208,16 @@ function fmtAddress(a: any): string {
   return lines.join('\n')
 }
 
-// ─── Xendit e-wallet (GCash / Maya) — PHP carts only ─────────────────
-async function payWithXendit(method: 'gcash' | 'maya') {
-  if (xenditLoading.value) return
+// ─── HitPay (Card / QR Ph) — PHP carts only ────────────
+async function payWithHitpay(provider: HitpayProviderId) {
+  if (hitpayLoading.value) return
   if (!email.value.trim()) {
-    xenditError.value = 'Please enter your email address first.'
+    hitpayError.value = 'Please enter your email address first.'
     return
   }
-  payMethod.value = method
-  xenditLoading.value = true
-  xenditError.value = ''
+  payMethod.value = provider
+  hitpayLoading.value = true
+  hitpayError.value = ''
   try {
     const firebaseUid = auth.currentUser?.uid
     // Persist email (+ firebase_uid) without clobbering existing cart metadata.
@@ -228,18 +239,14 @@ async function payWithXendit(method: 'gcash' | 'maya') {
       num_items: items.value.reduce((n: number, it: any) => n + (it.quantity || 0), 0),
       audience: 'b2c',
     })
-    const { startPayment } = useXenditCheckout({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
-    // Redirects to GCash / Maya; /checkout/xendit/success completes the cart
-    // and routes to /shop/order-complete. Control does not return here.
-    await startPayment({
-      cartId: cartId.value,
-      provider: method === 'gcash' ? 'pp_xendit_gcash' : 'pp_xendit_maya',
-      flow: 'shop',
-    })
+    const { startPayment } = useHitpayCheckout({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
+    // Redirects to HitPay; /checkout/hitpay/return completes the cart and
+    // routes to /shop/order-complete. Control does not return here.
+    await startPayment({ cartId: cartId.value, provider, flow: 'shop' })
   }
   catch (e: any) {
-    xenditError.value = e?.data?.message || e?.message || 'Could not start payment. Please try again.'
-    xenditLoading.value = false
+    hitpayError.value = e?.data?.message || e?.message || 'Could not start payment. Please try again.'
+    hitpayLoading.value = false
   }
 }
 
@@ -768,7 +775,7 @@ async function dismissFailure() {
               type="email"
               autocomplete="email"
               placeholder="you@example.com"
-              :disabled="paymentReady || paymentLoading || xenditLoading"
+              :disabled="paymentReady || paymentLoading || hitpayLoading"
               class="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-navitag-blue/30 focus:border-navitag-blue transition disabled:bg-gray-50 disabled:text-gray-500"
             />
             <p class="text-xs text-gray-400 mt-2">Order confirmation and tracking will be sent here.</p>
@@ -782,37 +789,25 @@ async function dismissFailure() {
               <h2 class="font-bold text-gray-950 text-sm uppercase tracking-wider">Payment</h2>
             </div>
             <div class="px-6 py-5">
-              <p class="text-xs text-gray-500 mb-3">Choose your e-wallet. You'll be redirected to authorize the payment.</p>
-              <div class="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  :disabled="!email || xenditLoading"
-                  aria-label="Pay with GCash"
-                  class="flex items-center justify-center h-16 rounded-xl border-2 bg-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-                  :class="payMethod === 'gcash' ? 'border-navitag-blue ring-2 ring-navitag-blue/15' : 'border-gray-200 hover:border-gray-300'"
-                  @click="payWithXendit('gcash')"
-                >
-                  <img src="/payments/gcash.svg" alt="GCash" class="max-h-6 max-w-full object-contain">
-                </button>
-                <button
-                  type="button"
-                  :disabled="!email || xenditLoading"
-                  aria-label="Pay with Maya"
-                  class="flex items-center justify-center h-16 rounded-xl border-2 bg-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-                  :class="payMethod === 'maya' ? 'border-navitag-blue ring-2 ring-navitag-blue/15' : 'border-gray-200 hover:border-gray-300'"
-                  @click="payWithXendit('maya')"
-                >
-                  <img src="/payments/maya.svg" alt="Maya" class="max-h-5 max-w-full object-contain">
-                </button>
-              </div>
+              <p class="text-xs text-gray-500 mb-3">Choose how to pay. You'll be redirected to a secure HitPay page to complete the payment.</p>
+              <HitpayMethodPicker
+                :methods="hitpayMethods"
+                :selected="payMethod"
+                :loading-id="hitpayLoading ? payMethod : ''"
+                :disabled="!email || hitpayLoading"
+                @select="payWithHitpay"
+              />
+              <p v-if="!hitpayMethods.length" class="text-xs text-gray-400 mt-2">
+                {{ hitpayMethodsLoaded ? 'Online payment is unavailable right now. Please try again shortly.' : 'Loading payment methods…' }}
+              </p>
             </div>
           </div>
 
-          <div v-if="xenditError" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
-            <i class="fas fa-times-circle mr-2"></i>{{ xenditError }}
+          <div v-if="hitpayError" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
+            <i class="fas fa-times-circle mr-2"></i>{{ hitpayError }}
           </div>
-          <div v-if="xenditLoading" class="mb-4 p-4 bg-blue-50 border border-blue-100 rounded-xl text-navitag-blue text-sm text-center">
-            <i class="fas fa-spinner fa-spin mr-2"></i>Redirecting to your e-wallet…
+          <div v-if="hitpayLoading" class="mb-4 p-4 bg-blue-50 border border-blue-100 rounded-xl text-navitag-blue text-sm text-center">
+            <i class="fas fa-spinner fa-spin mr-2"></i>Redirecting to secure payment…
           </div>
         </template>
 
@@ -877,7 +872,7 @@ async function dismissFailure() {
         </button>
 
         <p class="text-center text-xs text-gray-400 mt-4">
-          <i class="fas fa-lock mr-1"></i>Secure payment powered by {{ isPhp ? 'Xendit' : 'PayPal' }}.
+          <i class="fas fa-lock mr-1"></i>Secure payment powered by {{ isPhp ? 'HitPay' : 'PayPal' }}.
           By placing your order, you agree to Navitag's
           <NuxtLink to="/privacy-policy" class="text-navitag-blue underline">Privacy Policy</NuxtLink>.
         </p>
