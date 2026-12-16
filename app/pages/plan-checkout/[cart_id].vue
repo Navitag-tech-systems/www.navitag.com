@@ -760,7 +760,6 @@ async function dismissFailure() {
                   <span class="text-[11px] font-semibold text-gray-700 leading-none">PayPal</span>
                 </button>
               </HitpayMethodPicker>
-              </div>
             </div>
           </div>
 
