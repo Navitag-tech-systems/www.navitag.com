@@ -79,6 +79,7 @@ export const UTILITY_PREFIXES = [
   '/plan-checkout',
   '/renew-complete',
   '/checkout/xendit',
+  '/checkout/hitpay',
   '/login',
   '/signup',
   '/forgot-password',

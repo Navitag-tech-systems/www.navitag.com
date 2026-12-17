@@ -60,6 +60,8 @@ const PAYMENT_METHODS: Record<string, { label: string, icon: string }> = {
   pp_paypal_paypal: { label: 'Card via PayPal', icon: 'fa-credit-card' },
   pp_xendit_gcash: { label: 'GCash', icon: 'fa-wallet' },
   pp_xendit_maya: { label: 'Maya', icon: 'fa-wallet' },
+  pp_hitpay_card: { label: 'Card', icon: 'fa-credit-card' },
+  pp_hitpay_qrph: { label: 'QR Ph', icon: 'fa-qrcode' },
   pp_revenuecat_iap: { label: 'In-App Purchase', icon: 'fa-mobile-alt' },
 }
 

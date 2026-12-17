@@ -7,7 +7,7 @@ import { UNIFIED_API_URL, MEDUSA_BACKEND_URL, MEDUSA_PUBLISHABLE_KEY, MEDUSA_HID
 // email was built from -- and renews the ticked ones at their CURRENT tier for
 // one chosen duration. No upgrades here: tier changes stay on /top-up/<imei>.
 //
-// PH accounts only (Xendit checkout); the API says so via bulk_renew_available.
+// PH accounts only (HitPay checkout); the API says so via bulk_renew_available.
 //
 // Cart shape is the one /top-up builds and the webhook already fulfils: one line
 // item per device, quantity 1, each carrying metadata.imei/ref1. Devices of
