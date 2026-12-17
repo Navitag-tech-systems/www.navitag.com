@@ -1,6 +1,4 @@
-// Build-time override for preview deployments that run against a test
-// backend (Vercel branch env VITE_MEDUSA_BACKEND_URL). Production sets nothing.
-export const MEDUSA_BACKEND_URL: string = (import.meta.env.VITE_MEDUSA_BACKEND_URL as string | undefined) || 'https://shopapi.navitag.com'
+export const MEDUSA_BACKEND_URL = 'https://shopapi.navitag.com'
 // All-scope key — current/default. Use everywhere: cart, order, region, AND
 // catalog browsing (since this key is linked to the catalog sales channel too).
 export const MEDUSA_PUBLISHABLE_KEY = 'pk_acd1689997df608660c9753f37ae30f24a0b503e7de1bacba7e12e3acaf7216d'

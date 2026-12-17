@@ -18,7 +18,7 @@ if (import.meta.client) {
 <template>
   <div class="max-w-3xl mx-auto px-5 py-10">
     <h1 class="text-3xl font-bold text-gray-900 border-b-2 border-navitag-blue pb-3 mb-2">Refund Policy</h1>
-    <p class="italic text-gray-500 mb-8">Last Updated: September 28, 2026</p>
+    <p class="italic text-gray-500 mb-8">Last Updated: December 17, 2026</p>
 
     <p class="text-gray-700 leading-relaxed mb-6">
       This Refund Policy applies to purchases made from Navitag through this website and the <strong>Navitag Track</strong> app — data plan top-ups and renewals for your tracking devices, and Navitag hardware sold in our online shop. The seller is the Navitag entity named on your receipt: <strong>Navitag Technology Systems OPC</strong> (26 Pandi Industrial Park, Cupang, Pandi, Bulacan 3014, Philippines) for orders in the Philippines and Southeast Asia, or <strong>Navitag Digital Innovations LLC</strong> (Sheridan, Wyoming, USA) for orders in the United States.
@@ -73,10 +73,10 @@ if (import.meta.client) {
 
     <h2 class="text-xl font-bold text-gray-800 mt-8 mb-4">4. How Refunds Are Paid</h2>
     <p class="text-gray-700 leading-relaxed mb-4">
-      Approved refunds are returned to the <strong>original payment method</strong> through the same payment processor that took the payment (Xendit for cards, GCash and Maya paid in the Philippines; PayPal for card payments made through PayPal). We do not refund to a different card, account or wallet, and we do not pay refunds in cash.
+      Approved refunds are returned to the <strong>original payment method</strong> through the same payment processor that took the payment (HitPay for cards and QR Ph paid in the Philippines; PayPal for card and PayPal account payments made through PayPal; Xendit for business invoices and for cards, GCash and Maya paid in the Philippines before December 17, 2026). We do not refund to a different card, account or wallet, and we do not pay refunds in cash.
     </p>
     <ul class="list-disc pl-5 space-y-2 text-gray-700 mb-6">
-      <li><strong>Cards paid through Xendit:</strong> we submit the refund within 1 business day of approval; your bank then takes about 7–14 days to credit your card, depending on the issuer.</li>
+      <li><strong>Cards paid through HitPay or Xendit:</strong> we submit the refund within 1 business day of approval; your bank then takes about 7–14 days to credit your card, depending on the issuer.</li>
       <li><strong>Cards paid through PayPal:</strong> up to 30 days to appear on your card statement, depending on the issuer.</li>
       <li><strong>GCash / Maya:</strong> usually the same day, and at most 1 business day after we submit the refund.</li>
       <li><strong>Amount:</strong> the price paid for the item or plan. We do not deduct payment processing fees from your refund. Where a data plan was partly usable, we may refund the unused portion only.</li>

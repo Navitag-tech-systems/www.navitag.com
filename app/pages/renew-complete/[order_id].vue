@@ -57,7 +57,8 @@ function itemDeviceName(item: any): string {
 // mislabelled every GCash / Maya order once Xendit went live (both e-wallet
 // flows land on this page via /checkout/xendit/success).
 const PAYMENT_METHODS: Record<string, { label: string, icon: string }> = {
-  pp_paypal_paypal: { label: 'Card via PayPal', icon: 'fa-credit-card' },
+  // One provider for both PayPal card fields and PayPal account checkout.
+  pp_paypal_paypal: { label: 'PayPal', icon: 'fa-credit-card' },
   pp_xendit_gcash: { label: 'GCash', icon: 'fa-wallet' },
   pp_xendit_maya: { label: 'Maya', icon: 'fa-wallet' },
   pp_hitpay_card: { label: 'Card', icon: 'fa-credit-card' },

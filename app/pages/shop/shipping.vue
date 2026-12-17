@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import type { HitpayMethod, HitpayProviderId } from '~/composables/useHitpayCheckout'
+import type { HitpayProviderId } from '~/composables/useHitpayCheckout'
+import { isHitpayMethod, usePayMethods, type PayMethod, type PayMethodId } from '~/composables/usePayMethods'
 import { getDialCodeForCountry } from '~/utils/countryData'
 import { MEDUSA_PRODUCTS_PUBLISHABLE_KEY } from '~/variables'
 
@@ -379,26 +380,54 @@ async function onContinue() {
   }
 }
 
-// ─── PH payment (HitPay: Card / QR Ph) ──────────────────
-// PHP carts pay straight from this page, as on /plan-checkout: tap a method
-// → save shipping → redirect to HitPay. /checkout/hitpay/return then
-// completes the cart and routes to /shop/order-complete.
+// ─── Payment-method buttons ("Pay with") ─────────────────────────────
+//   PH (PHP):        QR Ph · Card (HitPay) · PayPal
+//   other countries: Card · PayPal
+// HitPay methods pay straight from this page, as on /plan-checkout: tap →
+// save shipping → redirect to HitPay; /checkout/hitpay/return then completes
+// the cart and routes to /shop/order-complete. Card (other countries) and
+// PayPal save shipping and continue to /shop/checkout, which loads PayPal's
+// card fields or PayPal's button (?pay=paypal).
 const { auth } = useFirebase()
 const isPhp = computed(() => (currency.value || '').toLowerCase() === 'php')
-const walletLoading = ref<'' | HitpayProviderId>('')
-const hitpayMethods = ref<HitpayMethod[]>([])
+const walletLoading = ref<'' | PayMethodId>('')
+const payMethods = ref<PayMethod[]>([])
+const payMethodsLoaded = ref(false)
 watch(
-  () => (isPhp.value ? cart.value?.region_id : null),
-  async (regionId) => {
+  () => [cart.value?.region_id, isPhp.value] as const,
+  async ([regionId, php]) => {
     if (!regionId) return
-    try {
-      hitpayMethods.value = await useHitpayCheckout({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
-        .availableMethods(regionId)
-    }
-    catch { hitpayMethods.value = [] }
+    payMethods.value = await usePayMethods({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY }).methodsFor(regionId, php)
+    payMethodsLoaded.value = true
   },
   { immediate: true },
 )
+
+function onPickMethod(method: PayMethodId) {
+  if (isHitpayMethod(method)) {
+    payWithWallet(method)
+    return
+  }
+  continueToCheckout(method)
+}
+
+async function continueToCheckout(method: PayMethodId) {
+  if (!canContinue.value || submitting.value) return
+  submitting.value = true
+  walletLoading.value = method
+  submitError.value = ''
+  try {
+    await saveShipping()
+    await navigateTo(`/shop/checkout/${cartStore.cartId}${method === 'paypal' ? '?pay=paypal' : ''}`)
+  }
+  catch (e: any) {
+    submitError.value = e?.data?.message || e?.message || 'Could not save shipping details.'
+  }
+  finally {
+    submitting.value = false
+    walletLoading.value = ''
+  }
+}
 
 async function payWithWallet(method: HitpayProviderId) {
   if (!canContinue.value || submitting.value) return
@@ -819,32 +848,25 @@ useSeoMeta({
 
         <p v-if="submitError" class="text-[12.5px] text-red-600">{{ submitError }}</p>
 
-        <!-- PH: HitPay method buttons replace the card button -->
-        <div v-if="isPhp">
+        <!-- Payment-method buttons (all regions) -->
+        <div>
           <p class="text-[12px] uppercase tracking-[0.18em] font-semibold text-gray-700 mb-3">
             Pay with
           </p>
-          <HitpayMethodPicker
-            :methods="hitpayMethods"
+          <PayMethodPicker
+            :methods="payMethods"
             :loading-id="walletLoading"
             :disabled="!canContinue || submitting"
             height="h-14"
-            @select="payWithWallet"
+            @select="onPickMethod"
           />
-          <p v-if="walletLoading" class="mt-3 text-center text-[12.5px] text-navitag-blue">
+          <p v-if="!payMethods.length" class="text-[12.5px] text-gray-500">
+            {{ payMethodsLoaded ? 'Online payment is unavailable right now. Please try again shortly.' : 'Loading payment methods…' }}
+          </p>
+          <p v-if="walletLoading && isHitpayMethod(walletLoading)" class="mt-3 text-center text-[12.5px] text-navitag-blue">
             Redirecting to secure payment…
           </p>
         </div>
-
-        <button
-          v-else
-          type="submit"
-          :disabled="!canContinue || submitting"
-          class="w-full h-12 rounded-full bg-navitag-blue text-white text-sm font-semibold hover:bg-[#006ADB] transition shadow-lg shadow-navitag-blue/20 disabled:opacity-50"
-        >
-          <span v-if="submitting"><i class="fas fa-spinner fa-spin mr-2"></i>Checking out…</span>
-          <span v-else><i class="fas fa-credit-card mr-2"></i>Pay with Credit/Debit Card</span>
-        </button>
       </form>
     </section>
   </template>

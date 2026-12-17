@@ -18,7 +18,7 @@ if (import.meta.client) {
 <template>
   <div class="max-w-3xl mx-auto px-5 py-10">
     <h1 class="text-3xl font-bold text-gray-900 border-b-2 border-navitag-blue pb-3 mb-2">Terms and Conditions</h1>
-    <p class="italic text-gray-500 mb-8">Last Updated: September 28, 2026</p>
+    <p class="italic text-gray-500 mb-8">Last Updated: December 17, 2026</p>
 
     <p class="text-gray-700 leading-relaxed mb-4">
       These Terms and Conditions ("Terms") govern your use of the navitag.com website and online shop, the <strong>Navitag Track</strong> mobile app, Navitag GPS tracking devices, and the data plans that connect them (together, the "Services"). They form an agreement between you and the Navitag entity that sells to you:
@@ -53,7 +53,7 @@ if (import.meta.client) {
     <h2 class="text-xl font-bold text-gray-800 mt-8 mb-4">3. Prices and Payment</h2>
     <ul class="list-disc pl-5 space-y-2 text-gray-700 mb-6">
       <li><strong>Currency.</strong> Prices are shown in Philippine pesos (PHP) for customers in the Philippines and in US dollars (USD) for customers in other countries. The total shown at checkout — including shipping, any discount and any applicable taxes — is the amount you pay.</li>
-      <li><strong>Payment methods.</strong> The methods available depend on your country and are shown at checkout. Customers in the Philippines can pay with e-wallets (GCash, Maya) and credit or debit cards processed by <strong>Xendit</strong>; card payments can also be processed by <strong>PayPal</strong>. Customers outside the Philippines pay by credit or debit card processed by PayPal. Payment is made on the processor's secure page or fields; we never see or store your full card number, expiry date or security code.</li>
+      <li><strong>Payment methods.</strong> The methods available depend on your country and are shown at checkout. Customers in the Philippines can pay with credit or debit cards and QR Ph (scanned with GCash, Maya or a banking app) processed by <strong>HitPay</strong>, or with a PayPal account through <strong>PayPal</strong>. Customers outside the Philippines pay by credit or debit card or with a PayPal account, both processed by PayPal. Business invoices in the Philippines are paid by QR Ph through <strong>Xendit</strong>. Payment is made on the processor's secure page or fields; we never see or store your full card number, expiry date or security code.</li>
       <li><strong>When an order is accepted.</strong> An order is accepted only once the payment processor confirms your payment. If a payment is declined, cancelled or not completed, no order is created and no plan is activated.</li>
       <li><strong>Pricing errors.</strong> If an item is listed at an obviously wrong price, we may cancel the order and refund the full amount paid, even after it is confirmed.</li>
       <li><strong>Promo codes.</strong> Promo codes apply only to the products and regions stated for them, cannot be exchanged for cash, cannot be combined unless we say so, and may be withdrawn at any time. We may cancel orders that use a code obtained or used improperly.</li>
@@ -145,7 +145,7 @@ if (import.meta.client) {
 
     <h2 class="text-xl font-bold text-gray-800 mt-8 mb-4">13. Third-Party Services</h2>
     <p class="text-gray-700 leading-relaxed mb-6">
-      The Services rely on third parties, including payment processors (Xendit, PayPal), app stores, marketplaces (Shopee, Lazada), sign-in providers, technology service providers, mobile network operators and couriers. Your use of their services is also subject to their own terms and policies.
+      The Services rely on third parties, including payment processors (HitPay, PayPal, Xendit), app stores, marketplaces (Shopee, Lazada), sign-in providers, technology service providers, mobile network operators and couriers. Your use of their services is also subject to their own terms and policies.
     </p>
 
     <h2 class="text-xl font-bold text-gray-800 mt-8 mb-4">14. Governing Law and Disputes</h2>

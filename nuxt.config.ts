@@ -1,13 +1,4 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
-
-// Medusa backend override for preview builds (read in app/variables.ts).
-// A Vercel build of the `hitpay` branch talks to the temporary HitPay test
-// backend. Keyed on the branch name (Vercel system env, build time), so a
-// merge to main can never point production at it. An explicit
-// VITE_MEDUSA_BACKEND_URL still wins. Remove the branch clause after testing.
-const MEDUSA_BACKEND_OVERRIDE = process.env.VITE_MEDUSA_BACKEND_URL
-  || (process.env.VERCEL_GIT_COMMIT_REF === 'hitpay' ? 'https://shopapi-test.206-189-149-144.sslip.io' : '')
-
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
@@ -71,9 +62,6 @@ export default defineNuxtConfig({
   vite: {
     optimizeDeps: {
       include: ['topojson-client'],
-    },
-    define: {
-      'import.meta.env.VITE_MEDUSA_BACKEND_URL': JSON.stringify(MEDUSA_BACKEND_OVERRIDE),
     },
   },
 

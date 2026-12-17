@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { MEDUSA_PRODUCTS_PUBLISHABLE_KEY } from '~/variables'
-import type { HitpayMethod, HitpayProviderId } from '~/composables/useHitpayCheckout'
+import type { HitpayProviderId } from '~/composables/useHitpayCheckout'
+import { isHitpayMethod, usePayMethods, type PayMethod, type PayMethodId } from '~/composables/usePayMethods'
+import { createPaypalSession, getPaypalClientToken, loadPayPalSDK, renderPaypalButton } from '~/composables/usePaypalCheckout'
 
 definePageMeta({
   layout: false,
@@ -39,13 +41,22 @@ const paying = ref(false)
 let cardFields: any = null
 const cardValid = ref(false)
 
-// HitPay state. PH customers (PHP carts) pay by HitPay redirect (Card /
-// QR Ph); every other region keeps PayPal cards.
+// Payment-method buttons (usePayMethods.ts):
+//   PH (PHP):        QR Ph · Card (HitPay, redirect) · PayPal (account checkout)
+//   other countries: Card (PayPal card fields) · PayPal (account checkout)
+const payMethods = ref<PayMethod[]>([])
+const payMethodsLoaded = ref(false)
+const payMethod = ref<'' | PayMethodId>('')
+
+// HitPay redirect state (PHP carts)
 const hitpayLoading = ref(false)
 const hitpayError = ref('')
-const hitpayMethods = ref<HitpayMethod[]>([])
-const hitpayMethodsLoaded = ref(false)
-const payMethod = ref<'' | HitpayProviderId>('')
+
+// PayPal account checkout (PayPal's own button) state
+const walletLoading = ref(false)
+const walletReady = ref(false)
+const walletError = ref('')
+let walletButtons: any = null
 
 // Address review cards default to collapsed — the customer just left
 // the shipping page, so the values are fresh in their head.
@@ -82,24 +93,6 @@ function handleCardChange(state: any) {
   )
 }
 
-// ─── PayPal SDK loader (mirrors plan-checkout) ────────────────────────
-function loadPayPalSDK(clientToken: string, currency: string): Promise<any> {
-  return new Promise((resolve, reject) => {
-    if ((window as any).paypal) return resolve((window as any).paypal)
-    const script = document.createElement('script')
-    script.src = 'https://www.paypal.com/sdk/js?' + new URLSearchParams({
-      'client-id': PAYPAL_CLIENT_ID,
-      components: 'card-fields',
-      currency,
-      intent: 'authorize',
-    }).toString()
-    script.setAttribute('data-client-token', clientToken)
-    script.onload = () => resolve((window as any).paypal)
-    script.onerror = () => reject(new Error('Failed to load PayPal SDK'))
-    document.head.appendChild(script)
-  })
-}
-
 // ─── Lifecycle ────────────────────────────────────────────────────────
 onMounted(async () => {
   if (auth.currentUser?.email) email.value = auth.currentUser.email
@@ -122,19 +115,15 @@ async function fetchCart() {
       await navigateTo('/shop/shipping')
       return
     }
-    // Auto-mount the PayPal hosted card fields as soon as the cart is
-    // hydrated. The customer landed here from /shop/shipping so we already
-    // have a billing address + email — no extra confirmation click needed.
-    // PHP carts pay through HitPay instead (picked on tap, no pre-init).
-    if (!isPhp.value) initPayment()
-    else {
-      try {
-        hitpayMethods.value = await useHitpayCheckout({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
-          .availableMethods(res.cart?.region_id)
-      }
-      catch { hitpayMethods.value = [] }
-      hitpayMethodsLoaded.value = true
-    }
+    payMethods.value = await usePayMethods({ publishableKey: MEDUSA_PRODUCTS_PUBLISHABLE_KEY })
+      .methodsFor(res.cart?.region_id, isPhp.value)
+    payMethodsLoaded.value = true
+    // The shipping page passes ?pay=paypal when PayPal was picked there.
+    // Other countries default to Card: the PayPal hosted card fields mount as
+    // soon as the cart is hydrated (billing address + email came from
+    // /shop/shipping). PHP carts start with nothing selected.
+    const wanted: PayMethodId | '' = route.query.pay === 'paypal' ? 'paypal' : (isPhp.value ? '' : 'card')
+    if (wanted && payMethods.value.some(m => m.id === wanted)) selectMethod(wanted)
   }
   catch (e: any) {
     error.value = e?.data?.message || e?.message || 'Failed to load cart.'
@@ -208,7 +197,104 @@ function fmtAddress(a: any): string {
   return lines.join('\n')
 }
 
-// ─── HitPay (Card / QR Ph) — PHP carts only ────────────
+// ─── Method selection ─────────────────────────────────────────────────
+// 'card' mounts the PayPal card fields; 'paypal' renders PayPal's own button;
+// HitPay methods redirect to HitPay. Not awaited: the card / PayPal containers
+// render once the cart is on screen.
+function selectMethod(method: PayMethodId) {
+  if (paying.value || finalizing.value) return
+  const prev = payMethod.value
+  hitpayError.value = ''
+  if (method !== 'card') {
+    paymentReady.value = false
+    cardFields = null
+  }
+  if (method !== 'paypal') teardownWallet()
+  if (isHitpayMethod(method)) {
+    payWithHitpay(method)
+    return
+  }
+  payMethod.value = method
+  if (method === 'card') {
+    if (!paymentReady.value && !paymentLoading.value) initPayment()
+    return
+  }
+  if (prev !== 'paypal' || !walletReady.value) initWallet()
+}
+
+function teardownWallet() {
+  try { walletButtons?.close?.() }
+  catch { /* already gone */ }
+  walletButtons = null
+  walletReady.value = false
+  walletError.value = ''
+}
+
+// ─── PayPal account checkout (PayPal Buttons) ────────────────────────
+async function initWallet() {
+  if (!PAYPAL_CLIENT_ID) {
+    walletError.value = 'Payment is not configured. Please contact support.'
+    return
+  }
+  if (!email.value.trim()) {
+    walletError.value = 'Please enter your email address first.'
+    return
+  }
+  teardownWallet()
+  walletLoading.value = true
+  try {
+    const firebaseUid = auth.currentUser?.uid
+    await medusaFetch(`/store/carts/${cartId.value}`, {
+      method: 'POST',
+      body: {
+        email: email.value.trim(),
+        metadata: {
+          ...(cart.value?.metadata || {}),
+          ...(firebaseUid ? { firebase_uid: firebaseUid } : {}),
+        },
+      },
+    })
+    const orderId = await createPaypalSession(medusaFetch, cartId.value, 'wallet')
+    const clientToken = await getPaypalClientToken(medusaFetch)
+    const paypal = await loadPayPalSDK(PAYPAL_CLIENT_ID, clientToken, currency.value)
+    await nextTick()
+    if (payMethod.value !== 'paypal') return // customer picked another method meanwhile
+    console.log('[shop/checkout] PayPal wallet session init', { cartId: cartId.value, orderId, currency: currency.value })
+    walletButtons = await renderPaypalButton(paypal, '#paypal-wallet-button', {
+      orderId,
+      onApprove: async (data: any) => {
+        console.log('[shop/checkout] wallet onApprove →', data?.orderID)
+        finalizing.value = true
+        paying.value = true
+        await runComplete(data?.orderID || orderId)
+      },
+      onCancel: () => {
+        walletError.value = 'The PayPal window was closed before the payment was approved. Tap the PayPal button to try again.'
+      },
+      onError: (err: any) => {
+        console.error('[shop/checkout] wallet onError →', err)
+        showHardFailure('reinit', 'PayPal could not process the payment. Please try again or choose another payment method.')
+      },
+    })
+    walletReady.value = true
+    $fbq('AddPaymentInfo', {
+      value: grandTotal.value,
+      currency: currency.value,
+      content_ids: items.value.map((it: any) => it.variant_id).filter(Boolean),
+      content_type: 'product',
+      num_items: items.value.reduce((n: number, it: any) => n + (it.quantity || 0), 0),
+      audience: 'b2c',
+    })
+  }
+  catch (e: any) {
+    walletError.value = e?.data?.message || e?.message || 'Could not start PayPal checkout. Please try again.'
+  }
+  finally {
+    walletLoading.value = false
+  }
+}
+
+// ─── HitPay (QR Ph / Card) — PHP carts only ────────────
 async function payWithHitpay(provider: HitpayProviderId) {
   if (hitpayLoading.value) return
   if (!email.value.trim()) {
@@ -309,7 +395,7 @@ async function initPayment() {
     const clientToken = tokenRes.client_token
 
     // 5. SDK + Card Fields
-    const paypal = await loadPayPalSDK(clientToken, currency.value)
+    const paypal = await loadPayPalSDK(PAYPAL_CLIENT_ID, clientToken, currency.value)
     if (!paypal?.CardFields) throw new Error('PayPal Card Fields not available')
 
     console.log('[shop/checkout] PayPal session init', {
@@ -590,7 +676,11 @@ async function dismissFailure() {
     await runComplete()
     return
   }
-  // Pre-capture failure → mint a fresh PayPal session and re-render fields.
+  // Pre-capture failure → mint a fresh PayPal session and re-render.
+  if (payMethod.value === 'paypal') {
+    await initWallet()
+    return
+  }
   paymentReady.value = false
   cardFields = null
   await initPayment()
@@ -775,90 +865,110 @@ async function dismissFailure() {
               type="email"
               autocomplete="email"
               placeholder="you@example.com"
-              :disabled="paymentReady || paymentLoading || hitpayLoading"
+              :disabled="paymentReady || paymentLoading || hitpayLoading || walletReady || walletLoading"
               class="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-navitag-blue/30 focus:border-navitag-blue transition disabled:bg-gray-50 disabled:text-gray-500"
             />
             <p class="text-xs text-gray-400 mt-2">Order confirmation and tracking will be sent here.</p>
           </div>
         </div>
 
-        <!-- E-wallet payment (PH / PHP carts) -->
-        <template v-if="isPhp">
-          <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden mb-6">
-            <div class="px-6 py-4 bg-gray-50 border-b border-gray-100">
-              <h2 class="font-bold text-gray-950 text-sm uppercase tracking-wider">Payment</h2>
-            </div>
-            <div class="px-6 py-5">
-              <p class="text-xs text-gray-500 mb-3">Choose how to pay. You'll be redirected to a secure HitPay page to complete the payment.</p>
-              <HitpayMethodPicker
-                :methods="hitpayMethods"
-                :selected="payMethod"
-                :loading-id="hitpayLoading ? payMethod : ''"
-                :disabled="!email || hitpayLoading"
-                @select="payWithHitpay"
-              />
-              <p v-if="!hitpayMethods.length" class="text-xs text-gray-400 mt-2">
-                {{ hitpayMethodsLoaded ? 'Online payment is unavailable right now. Please try again shortly.' : 'Loading payment methods…' }}
-              </p>
-            </div>
-          </div>
-
-          <div v-if="hitpayError" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
-            <i class="fas fa-times-circle mr-2"></i>{{ hitpayError }}
-          </div>
-          <div v-if="hitpayLoading" class="mb-4 p-4 bg-blue-50 border border-blue-100 rounded-xl text-navitag-blue text-sm text-center">
-            <i class="fas fa-spinner fa-spin mr-2"></i>Redirecting to secure payment…
-          </div>
-        </template>
-
-        <!-- Payment Section (PayPal card fields — non-PHP carts) -->
-        <div v-else class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden mb-6">
+        <!-- Payment: method buttons, then the card fields (Card, other countries)
+             or PayPal's own button (PayPal). PH QR Ph / Card redirect to HitPay. -->
+        <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden mb-6">
           <div class="px-6 py-4 bg-gray-50 border-b border-gray-100">
             <h2 class="font-bold text-gray-950 text-sm uppercase tracking-wider">Payment</h2>
           </div>
-
-          <!-- Manual init fallback: only shown if auto-init failed and the
-               page is no longer in the loading state. Lets the user retry
-               without a hard reload. -->
-          <div v-if="!paymentReady && !paymentLoading && paymentError" class="px-6 py-6">
-            <button
-              :disabled="!email || !billAddr?.address_1"
-              class="w-full py-3 rounded-xl bg-gray-900 text-white font-semibold text-sm hover:bg-gray-800 transition disabled:opacity-40 disabled:cursor-not-allowed"
-              @click="initPayment"
-            >
-              <i class="fas fa-redo mr-2"></i>Retry secure payment setup
-            </button>
+          <div class="px-6 py-5">
+            <p class="text-xs text-gray-500 mb-3">
+              {{ isPhp ? 'Choose how to pay. QR Ph and Card continue on a secure HitPay page. PayPal opens a PayPal login window.' : 'Choose how to pay.' }}
+            </p>
+            <PayMethodPicker
+              :methods="payMethods"
+              :selected="payMethod"
+              :loading-id="hitpayLoading ? payMethod : ''"
+              :disabled="!email || hitpayLoading || paying || finalizing"
+              @select="selectMethod"
+            />
+            <p v-if="!payMethods.length" class="text-xs text-gray-400 mt-2">
+              {{ payMethodsLoaded ? 'Online payment is unavailable right now. Please try again shortly.' : 'Loading payment methods…' }}
+            </p>
           </div>
 
-          <div v-if="paymentLoading" class="px-6 py-8 text-center">
-            <i class="fas fa-spinner fa-spin fa-lg text-navitag-blue"></i>
-            <p class="text-gray-500 mt-3 text-sm">Preparing secure payment…</p>
-          </div>
-
-          <div v-show="paymentReady" class="px-6 py-5 space-y-4">
-            <div>
-              <label class="block text-xs font-medium text-gray-500 mb-1.5">Card Number</label>
-              <div id="card-number-field" class="paypal-field-container"></div>
+          <!-- Card (other countries): PayPal hosted card fields -->
+          <template v-if="payMethod === 'card'">
+            <!-- Manual init fallback: only shown if auto-init failed and the
+                 page is no longer in the loading state. Lets the user retry
+                 without a hard reload. -->
+            <div v-if="!paymentReady && !paymentLoading && paymentError" class="px-6 pb-6">
+              <button
+                :disabled="!email || !billAddr?.address_1"
+                class="w-full py-3 rounded-xl bg-gray-900 text-white font-semibold text-sm hover:bg-gray-800 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                @click="initPayment"
+              >
+                <i class="fas fa-redo mr-2"></i>Retry secure payment setup
+              </button>
             </div>
-            <div class="grid grid-cols-2 gap-4">
+
+            <div v-if="paymentLoading" class="px-6 pb-8 text-center">
+              <i class="fas fa-spinner fa-spin fa-lg text-navitag-blue"></i>
+              <p class="text-gray-500 mt-3 text-sm">Preparing secure payment…</p>
+            </div>
+
+            <div v-show="paymentReady" class="px-6 pb-5 space-y-4">
               <div>
-                <label class="block text-xs font-medium text-gray-500 mb-1.5">Expiry</label>
-                <div id="card-expiry-field" class="paypal-field-container"></div>
+                <label class="block text-xs font-medium text-gray-500 mb-1.5">Card Number</label>
+                <div id="card-number-field" class="paypal-field-container"></div>
               </div>
-              <div>
-                <label class="block text-xs font-medium text-gray-500 mb-1.5">CVV</label>
-                <div id="card-cvv-field" class="paypal-field-container"></div>
+              <div class="grid grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-medium text-gray-500 mb-1.5">Expiry</label>
+                  <div id="card-expiry-field" class="paypal-field-container"></div>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-500 mb-1.5">CVV</label>
+                  <div id="card-cvv-field" class="paypal-field-container"></div>
+                </div>
               </div>
+            </div>
+          </template>
+
+          <!-- PayPal account checkout: PayPal's own button opens the PayPal window -->
+          <div v-if="payMethod === 'paypal'" class="px-6 pb-5 space-y-4">
+            <p class="text-sm text-gray-700">
+              Pay {{ fmt(grandTotal) }} with your PayPal account. PayPal opens in a new window to log in and approve.
+            </p>
+            <div v-if="walletLoading" class="py-4 text-center">
+              <i class="fas fa-spinner fa-spin fa-lg text-navitag-blue"></i>
+              <p class="text-gray-500 mt-3 text-sm">Preparing PayPal…</p>
+            </div>
+            <div id="paypal-wallet-button"></div>
+            <button
+              v-if="!walletReady && !walletLoading"
+              type="button"
+              class="w-full py-3 rounded-xl border border-gray-200 text-gray-700 font-semibold text-sm hover:bg-gray-50 transition"
+              @click="initWallet"
+            >
+              <i class="fas fa-rotate-right mr-2"></i>Load PayPal
+            </button>
+            <div v-if="walletError" class="p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
+              <i class="fas fa-times-circle mr-2"></i>{{ walletError }}
             </div>
           </div>
         </div>
 
-        <div v-if="!isPhp && paymentError" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
+        <div v-if="hitpayError" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
+          <i class="fas fa-times-circle mr-2"></i>{{ hitpayError }}
+        </div>
+        <div v-if="hitpayLoading" class="mb-4 p-4 bg-blue-50 border border-blue-100 rounded-xl text-navitag-blue text-sm text-center">
+          <i class="fas fa-spinner fa-spin mr-2"></i>Redirecting to secure payment…
+        </div>
+
+        <div v-if="payMethod === 'card' && paymentError" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm text-center">
           <i class="fas fa-times-circle mr-2"></i>{{ paymentError }}
         </div>
 
         <button
-          v-if="paymentReady"
+          v-if="payMethod === 'card' && paymentReady"
           :disabled="paying || !cardValid"
           class="w-full py-4 rounded-xl bg-navitag-blue text-white font-bold text-lg hover:bg-opacity-90 transition shadow-lg shadow-navitag-blue/20 disabled:opacity-40 disabled:cursor-not-allowed"
           @click="submitPayment"
@@ -872,7 +982,7 @@ async function dismissFailure() {
         </button>
 
         <p class="text-center text-xs text-gray-400 mt-4">
-          <i class="fas fa-lock mr-1"></i>Secure payment powered by {{ isPhp ? 'HitPay' : 'PayPal' }}.
+          <i class="fas fa-lock mr-1"></i>Secure payment powered by {{ isPhp ? 'HitPay and PayPal' : 'PayPal' }}.
           By placing your order, you agree to Navitag's
           <NuxtLink to="/privacy-policy" class="text-navitag-blue underline">Privacy Policy</NuxtLink>.
         </p>
